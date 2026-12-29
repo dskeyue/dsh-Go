@@ -1,0 +1,94 @@
+name: Build patched arm64 APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-patched-apk
+  cancel-in-progress: true
+
+env:
+  TZ: Asia/Shanghai
+  FLUTTER_VERSION: 3.47.7
+  NODE_VERSION: 24.22.3
+  GRADLE_VERSION: 9.3.1
+  # US-hosted runners reach Google Maven / Maven Central directly; skip Aliyun mirrors.
+  DSH_MAVEN_MIRRORS: "0"
+  GRADLE_OPTS: -Xmx3072m -XX:MaxMetaspaceSize=1024m -Dorg.gradle.daemon=false -Dorg.gradle.vfs.watch=false -Dorg.gradle.workers.max=2
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: ${{ env.GRADLE_VERSION }}
+
+      - name: Install Android SDK packages
+        run: |
+          set -euo pipefail
+          sdkmanager="$(command -v sdkmanager || true)"
+          if [ -z "$sdkmanager" ]; then
+            sdkmanager="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}/cmdline-tools/latest/bin/sdkmanager"
+          fi
+          "$sdkmanager" --version
+          yes | "$sdkmanager" --licenses >/dev/null 2>&1 || true
+          "$sdkmanager" "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
+
+      - name: Apply canvas fix patch
+        run: |
+          set -euo pipefail
+          if git apply --reverse --check .github/patches/canvas-fix.patch 2>/dev/null; then
+            echo "Patch already applied; continuing."
+          else
+            git apply -v .github/patches/canvas-fix.patch
+          fi
+
+      - name: Build arm64 runtime
+        run: bash runtime/build-runtime.sh arm64-v8a
+
+      - name: Build arm64 APK (release, debug-signed, without companion pack)
+        env:
+          VERSION_NAME: 2.3.3-patched
+        run: bash tooling/build-apk.sh -f arm64 --no-companion --build-name "$VERSION_NAME"
+
+      - name: Collect APK
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          cp app/build/app/outputs/flutter-apk/app-arm64-release.apk out/dsh-go-2.3.3-patched-arm64.apk
+          sha256sum out/dsh-go-2.3.3-patched-arm64.apk | tee out/SHA256SUMS
+          ls -lh out
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dsh-go-patched-apk
+          path: out/
+          retention-days: 7
