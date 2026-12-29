@@ -1,6 +1,54 @@
---- a/app/lib/ui/plugins/canvas/canvas_server.dart	2026-12-29 21:47:09.085050716 +0800
-+++ b/app/lib/ui/plugins/canvas/canvas_server.dart	2026-12-29 21:47:09.137050716 +0800
-@@ -526,10 +526,13 @@
+diff --git a/app/lib/diagnostics/app_error_log.dart b/app/lib/diagnostics/app_error_log.dart
+index 563ed1e..e673d0b 100644
+--- a/app/lib/diagnostics/app_error_log.dart
++++ b/app/lib/diagnostics/app_error_log.dart
+@@ -90,7 +90,7 @@ class AppErrorLog {
+   Future<void> _persist(AppErrorRecord record, Object error) async {
+     try {
+       final type = error.runtimeType.toString();
+-      final locations = RegExp(r'\((package:(?:dsh_app|flutter)/[A-Za-z0-9_/.-]{1,120}\.dart:[0-9]{1,7}:[0-9]{1,7})\)');
++      final locations = RegExp(r'\((package:[A-Za-z0-9_]+/[A-Za-z0-9_/.-]{1,160}\.dart:[0-9]{1,7}:[0-9]{1,7})\)');
+       final stack = locations.allMatches(record.stack).take(6).map((m) => m[1]!).join('\n');
+       await _diagnostics.recordAppError(
+         source: record.source.name,
+diff --git a/app/lib/plugins/native/native_state.dart b/app/lib/plugins/native/native_state.dart
+index 37f2f27..9cca651 100644
+--- a/app/lib/plugins/native/native_state.dart
++++ b/app/lib/plugins/native/native_state.dart
+@@ -9,6 +9,7 @@ import 'dart:async';
+ import 'dart:convert';
+ 
+ import 'package:dsh_client/dsh_client.dart';
++import 'package:flutter/foundation.dart' show debugPrint;
+ import 'package:flutter/widgets.dart'
+     show
+         AppLifecycleListener,
+@@ -247,11 +248,19 @@ final _lastRead = Expando<DshGoContributions>('dshGoContributions');
+ /// the foreground — each time with `If-None-Match`, so an unchanged answer is
+ /// a 304 and the same object.
+ final nativeRawContributionsProvider = FutureProvider<DshGoContributions?>((ref) async {
++  debugPrint('[MINDMAP] provider created');
++  ref.onDispose(() => debugPrint('[MINDMAP] provider disposed'));
+   final client = ref.watch(nativeBridgeProvider);
+   if (client == null) return null;
+   ref.watch(installedPluginsProvider.select((s) => s.value?.map((b) => '${b.name}:${b.enabled}').join(',')));
+   final caps = ref.watch(nativeCapsProvider);
+-  final lifecycle = AppLifecycleListener(onResume: ref.invalidateSelf);
++  final lifecycle = AppLifecycleListener(
++    onResume: () {
++      debugPrint('[MINDMAP] resume callback, mounted=${ref.mounted}');
++      if (!ref.mounted) return;
++      ref.invalidateSelf();
++    },
++  );
+   ref.onDispose(lifecycle.dispose);
+   final previous = _lastRead[client];
+   try {
+diff --git a/app/lib/ui/plugins/canvas/canvas_server.dart b/app/lib/ui/plugins/canvas/canvas_server.dart
+index 6c83021..0fc5fb2 100644
+--- a/app/lib/ui/plugins/canvas/canvas_server.dart
++++ b/app/lib/ui/plugins/canvas/canvas_server.dart
+@@ -526,10 +526,13 @@ function setQuiet(q){
  }
  
  function post(obj){
@@ -17,9 +65,27 @@
  }
  function notify(kind,payload){
    var list=listeners[kind]||[];
---- a/app/lib/ui/plugins/canvas/canvas_view.dart	2026-12-29 21:47:09.085050716 +0800
-+++ b/app/lib/ui/plugins/canvas/canvas_view.dart	2026-12-29 21:47:09.137050716 +0800
-@@ -465,11 +465,13 @@
+diff --git a/app/lib/ui/plugins/canvas/canvas_view.dart b/app/lib/ui/plugins/canvas/canvas_view.dart
+index e1f8a15..ba665c0 100644
+--- a/app/lib/ui/plugins/canvas/canvas_view.dart
++++ b/app/lib/ui/plugins/canvas/canvas_view.dart
+@@ -49,6 +49,7 @@ Future<void> openNativeCanvasScreen(
+ }) async {
+   final plugin = ref.read(nativeContributionsProvider).plugin(canvas.package);
+   final fallback = _fallbackPanelOf(plugin, canvas);
++  debugPrint('[MINDMAP] openNativeCanvasScreen pkg=${canvas.package} canvas=${canvas.id} plugin=${plugin != null} fallback=${fallback != null} supported=$nativeCanvasWebViewSupported');
+   final host = ref.read(canvasHostProvider);
+   final circuitOpen = host.isCircuitOpen(canvas.package, canvas.id);
+ 
+@@ -77,6 +78,7 @@ Future<void> openNativeCanvasScreen(
+   }
+ 
+   if (!context.mounted) return;
++  debugPrint('[MINDMAP] opening native canvas screen pkg=${canvas.package} canvas=${canvas.id} sheet=${canvas.sheet}');
+   if (canvas.sheet) {
+     await showAppSheet<void>(
+       context,
+@@ -465,11 +467,13 @@ class _NativeCanvasViewState extends ConsumerState<NativeCanvasView> {
        _quiet(() => controller.enableZoom(false)),
        _quiet(() => controller.setOverScrollMode(WebViewOverScrollMode.never)),
        _quiet(() => controller.addJavaScriptChannel(canvasJsChannel, onMessageReceived: (m) => _onJsMessage(gen, m))),
@@ -33,7 +99,7 @@
              onWebResourceError: (err) {
                if (err.isForMainFrame == true) {
                  unawaited(_onMainFrameError(gen));
-@@ -585,6 +587,36 @@
+@@ -585,6 +589,36 @@ class _NativeCanvasViewState extends ConsumerState<NativeCanvasView> {
      }
    }
  
@@ -70,3 +136,62 @@
    void _onJsMessage(int gen, JavaScriptMessage raw) {
      if (!mounted || gen != _generation) return;
      final guard = _frameGuard;
+diff --git a/app/lib/ui/plugins/native/native_taps.dart b/app/lib/ui/plugins/native/native_taps.dart
+index 0c7dbf6..331a8ee 100644
+--- a/app/lib/ui/plugins/native/native_taps.dart
++++ b/app/lib/ui/plugins/native/native_taps.dart
+@@ -357,7 +357,11 @@ Future<bool> runNativeTap(
+   bool Function()? stillCurrent,
+   VoidCallback? onReveal,
+ }) async {
+-  if (!context.mounted || !ref.context.mounted) return false;
++  if (!context.mounted || !ref.context.mounted) {
++    debugPrint('[MINDMAP] canvas entry ignored: context unmounted');
++    return false;
++  }
++  debugPrint('[MINDMAP] canvas entry tapped package=$package surface=${surface.name} id=$id action=$action');
+   final clock = ref.read(nativeClockProvider);
+   var tappedAt = gestureAt ?? clock();
+   if (userGesture && nativeTapIsFresh(tappedAt, clock())) Feel.tick();
+@@ -376,12 +380,16 @@ Future<bool> runNativeTap(
+   );
+   if (work.busy(control)) return false;
+   if (plugin == null || client == null) {
++    debugPrint('[MINDMAP] tap aborted: plugin=${plugin != null} client=${client != null}');
+     if (userGesture && nativeTapIsFresh(tappedAt, clock())) _toast(context, l10n.plugslotsNoResponse(title));
+     return false;
+   }
+ 
+   final guard = _NativeInvokeGuard(ref, package, client, target, stillCurrent);
+-  if (!guard.current) return false;
++  if (!guard.current) {
++    debugPrint('[MINDMAP] tap aborted: guard not current before invoke');
++    return false;
++  }
+   final owner = Object();
+ 
+   // What may travel with this tap, after asking once.
+@@ -552,6 +560,7 @@ Future<bool> _invoke(
+     return false;
+   }
+   if (!guard.current) {
++    debugPrint('[MINDMAP] invoke result dropped: guard not current after await');
+     await _releaseFiles(files, parseNativeEffects(result.effects, []), invocation, tappedAt, clock);
+     return false;
+   }
+@@ -992,6 +1001,7 @@ Future<void> _runEffect(
+       if (target == null) {
+         issues.add(NativeIssue('/effects', l10n.plugslotsIssueUnknownPage('canvas:$canvas')));
+       } else {
++        debugPrint('[MINDMAP] open effect canvas=$canvas');
+         await openNativeCanvas(context, ref, plugin, target, sessionId: sessionId, backend: backend, params: params);
+       }
+     case LinkEffect(:final url):
+@@ -1059,6 +1069,7 @@ Future<void> openNativeCanvas(
+   Map<String, Object?> params = const {},
+ }) async {
+   final opener = ref.read(nativeCanvasOpenerProvider);
++  debugPrint('[MINDMAP] opening native canvas pkg=${canvas.package} canvas=${canvas.id} webview=$nativeCanvasWebViewSupported opener=${opener != null}');
+   if (opener != null && nativeCanvasWebViewSupported) {
+     await opener(context, ref, canvas, sessionId: sessionId, backend: backend, params: params);
+     return;
