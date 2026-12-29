@@ -63,7 +63,10 @@ jobs:
           "$sdkmanager" --sdk_root="$sdk" "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
           ndk="$sdk/ndk/28.2.13676358"
           test -f "$ndk/source.properties"
-          grep -q '^Pkg.Revision=28\.2\.13676358$' "$ndk/source.properties"
+          if ! grep -qE '^Pkg\.Revision[[:space:]]*=[[:space:]]*28\.2\.13676358[[:space:]]*$' "$ndk/source.properties"; then
+            cat "$ndk/source.properties"
+            exit 1
+          fi
           # The hosted image exports ANDROID_NDK_HOME for its own preinstalled NDK;
           # build.py takes that variable first, so point it at the pinned NDK.
           {
