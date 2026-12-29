@@ -1,0 +1,72 @@
+--- a/app/lib/ui/plugins/canvas/canvas_server.dart	2026-12-29 21:47:09.085050716 +0800
++++ b/app/lib/ui/plugins/canvas/canvas_server.dart	2026-12-29 21:47:09.137050716 +0800
+@@ -526,10 +526,13 @@
+ }
+ 
+ function post(obj){
++  var payload=Object.assign({},obj,{nonce:NONCE,seq:++SEQ}),text;
++  try{text=JSON.stringify(payload)}catch(_){return false}
+   var ch=W[CH];
+-  if(!ch||typeof ch.postMessage!=="function")return false;
+-  var payload=Object.assign({},obj,{nonce:NONCE,seq:++SEQ});
+-  try{ch.postMessage(JSON.stringify(payload));return true}catch(_){return false}
++  if(ch&&typeof ch.postMessage==="function"){
++    try{ch.postMessage(text);return true}catch(_){}
++  }
++  try{console.log("__DSH_CANVAS__"+text);return true}catch(_){return false}
+ }
+ function notify(kind,payload){
+   var list=listeners[kind]||[];
+--- a/app/lib/ui/plugins/canvas/canvas_view.dart	2026-12-29 21:47:09.085050716 +0800
++++ b/app/lib/ui/plugins/canvas/canvas_view.dart	2026-12-29 21:47:09.137050716 +0800
+@@ -465,11 +465,13 @@
+       _quiet(() => controller.enableZoom(false)),
+       _quiet(() => controller.setOverScrollMode(WebViewOverScrollMode.never)),
+       _quiet(() => controller.addJavaScriptChannel(canvasJsChannel, onMessageReceived: (m) => _onJsMessage(gen, m))),
++      _quiet(() => controller.setOnConsoleMessage((m) => _onConsole(gen, m))),
+       _quiet(
+         () => controller.setNavigationDelegate(
+           NavigationDelegate(
+             onNavigationRequest: (req) => _onNavigation(gen, req),
+             onPageStarted: (url) => _onPageStarted(gen, url),
++            onPageFinished: (url) => _probePage(gen, url),
+             onWebResourceError: (err) {
+               if (err.isForMainFrame == true) {
+                 unawaited(_onMainFrameError(gen));
+@@ -585,6 +587,36 @@
+     }
+   }
+ 
++  static const _consoleChannelPrefix = '__DSH_CANVAS__';
++  static const _probePrefix = '__DSH_CANVAS_PROBE__';
++
++  void _onConsole(int gen, JavaScriptConsoleMessage message) {
++    if (!mounted || gen != _generation) return;
++    final text = message.message;
++    if (text.startsWith(_probePrefix)) {
++      if (_phase != _CanvasPhase.ready) {
++        ref.read(nativeDiagnosticsProvider.notifier).report(widget.canvas.package, '/canvas/${widget.canvas.id}', [
++          NativeIssue('', text.substring(_probePrefix.length), code: 'canvas-probe'),
++        ]);
++      }
++      return;
++    }
++    if (text.startsWith(_consoleChannelPrefix)) {
++      _onJsMessage(gen, JavaScriptMessage(message: text.substring(_consoleChannelPrefix.length)));
++    }
++  }
++
++  void _probePage(int gen, String url) {
++    if (!mounted || gen != _generation || _phase == _CanvasPhase.ready) return;
++    final controller = _controller;
++    if (controller == null) return;
++    unawaited(_quiet(() => controller.runJavaScript(
++      'try{console.log("' + _probePrefix + '"+JSON.stringify({dsh:typeof window.dshCanvas,'
++      'channel:typeof window.DshGoCanvas,ready:document.readyState,href:location.href,'
++      'origin:String(location.origin)}))}catch(e){}',
++    )));
++  }
++
+   void _onJsMessage(int gen, JavaScriptMessage raw) {
+     if (!mounted || gen != _generation) return;
+     final guard = _frameGuard;
